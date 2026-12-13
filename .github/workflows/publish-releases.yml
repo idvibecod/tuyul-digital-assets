@@ -11,6 +11,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: publish-releases
+  cancel-in-progress: false
+
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -31,15 +35,22 @@ jobs:
               continue
             fi
             tag="p${id}"
-            echo "=== Processing $tag ($base) ==="
 
+            if gh release view "$tag" >/dev/null 2>&1; then
+              asset_count="$(gh release view "$tag" --json assets --jq '.assets | length')"
+              if [ "${asset_count:-0}" -ge 8 ]; then
+                echo "Release $tag already complete ($asset_count assets), skipping."
+                continue
+              fi
+            fi
+
+            echo "=== Publishing $tag ($base) ==="
             work="$(mktemp -d)"
             unzip -q -o "$zf" -d "$work"
 
             upload_dir="$(mktemp -d)"
             cp "$zf" "$upload_dir/$base"
 
-            # Flatten needed downloadable & playable files into upload_dir
             find "$work" -type f \( \
               -path "*/panduan/panduan.pdf" -o \
               -path "*/bonus/*" -o \
@@ -50,7 +61,6 @@ jobs:
             \) -exec cp -f {} "$upload_dir/" \;
 
             if gh release view "$tag" >/dev/null 2>&1; then
-              echo "Release $tag already exists, updating missing/changed assets..."
               gh release upload "$tag" "$upload_dir"/* --clobber
             else
               gh release create "$tag" "$upload_dir"/* \
